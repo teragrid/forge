@@ -322,8 +322,10 @@ func New() *cobra.Command {
 	var (
 		dryRun         bool
 		description    string
-		specName       string // --name/-n: override spec directory name for 'forge ship spec'
-		taskScope      string // --tasks: scope the task gates to one change (tag, ids or range)
+		specName       string   // --name/-n: override spec directory name for 'forge ship spec'
+		taskScope      string   // --tasks: scope the task gates to one change (tag, ids or range)
+		redo           []string // --redo: move these downstream checkpoints aside so they regenerate
+		baseRef        string   // --base: count commits since this ref as well as the working tree (code checkpoint)
 		asJSON         bool
 		humanMode      bool // --human: force human-readable output, opt-out of LLM mode auto-detection
 		yolo           bool
@@ -366,6 +368,10 @@ func New() *cobra.Command {
 			"ship without 4-stage testing evidence: downgrades the qa-verify testing-pipeline.md gate from blocking back to advisory for this run")
 		c.Flags().StringVar(&taskScope, "tasks", "",
 			"limit the task-completion and spec-code-alignment gates to part of tasks.md: a tag (S1), ids (T-037,T-040) or a range (T-030..T-062); default every task")
+		c.Flags().StringSliceVar(&redo, "redo", nil,
+			"regenerate downstream checkpoints (arch, test, breakdown, code): their artefacts and records are moved to .forge/specs/<slug>/.redo/<time>/, never deleted")
+		c.Flags().StringVar(&baseRef, "base", "",
+			"code checkpoint: also count changes committed since this ref (for example main), not only the uncommitted working tree")
 		c.Flags().StringVarP(&specName, "name", "n", "",
 			"name of the spec directory in .forge/specs/ (overrides slug derived from description; applies to all checkpoints)")
 		c.Flags().BoolVar(&agentMode, "agent-mode", false,
@@ -514,6 +520,8 @@ func New() *cobra.Command {
 			Description:     description,
 			SpecName:        specName,
 			TaskScope:       taskScope,
+			BaseRef:         baseRef,
+			Redo:            redo,
 			Names:           names,
 			Gate:            gate,
 			CreatePR:        pr,
@@ -1609,6 +1617,21 @@ func checkCode(root, description, specName string, pipe *LLMPipe) Checkpoint {
 	cp := Checkpoint{Name: "Code"}
 	changedFiles := countChangedFiles(root)
 	changedSource := countChangedSourceFiles(root)
+	if activeBaseRef != "" {
+		// --base: the work may already be committed (one branch per task, merged locally), so the working tree is clean.
+		n, known := sourceChangesSince(root, activeBaseRef)
+		if !known {
+			cp.Status = "warning"
+			cp.Detail = fmt.Sprintf("--base %q does not resolve to a commit: cannot tell what changed since it", activeBaseRef)
+			return cp
+		}
+		if n > changedSource {
+			changedSource = n
+		}
+		if n > changedFiles {
+			changedFiles = n
+		}
+	}
 
 	// Determine slug: --name/-n takes priority over slug derived from description.
 	slug := specName
@@ -1767,6 +1790,30 @@ func countChangedSourceFiles(root string) int {
 		}
 	}
 	return n
+}
+
+// sourceChangesSince counts source-code files changed since base (committed) plus uncommitted ones, with the same
+// filter as countChangedSourceFiles. known is false when base does not resolve.
+func sourceChangesSince(root, base string) (n int, known bool) {
+	svc, err := gitservice.New(root)
+	if err != nil {
+		return 0, false
+	}
+	files, ok := svc.ChangedFilesFromMergeBase(base)
+	if !ok {
+		return 0, false
+	}
+	for _, f := range files {
+		p := filepath.ToSlash(f)
+		if strings.HasPrefix(p, ".forge/") || strings.HasPrefix(p, "docs/") ||
+			strings.HasPrefix(p, "growth/") || strings.Contains(p, "/node_modules/") {
+			continue
+		}
+		if sourceLikeExts[strings.ToLower(filepath.Ext(p))] {
+			n++
+		}
+	}
+	return n, true
 }
 
 // branchSourceChangeCount counts source-code files changed on the current
@@ -2242,6 +2289,9 @@ func runQATestSuite(root string) (status, detail string) {
 // activeTaskScope is the --tasks selector of the run in progress; see runWithOptions.
 var activeTaskScope string
 
+// activeBaseRef is the --base ref of the run in progress (code checkpoint only).
+var activeBaseRef string
+
 // specName, when non-empty, overrides the slug derived from description.
 func checkQAVerify(root, description, specName string, pipe *LLMPipe) Checkpoint {
 	cp := Checkpoint{Name: "QA-Verify"}
@@ -2432,11 +2482,19 @@ func runWithOptions(opts RunOptions) *ShipResult {
 
 	// checkVerify / checkQAVerify run their own pre-flight audit; they read the scope from here (one run per process).
 	activeTaskScope = opts.TaskScope
+	activeBaseRef = opts.BaseRef
 
 	// Derive the spec slug once so snapshot paths are consistent.
 	specSlug := opts.SpecName
 	if specSlug == "" && opts.Description != "" {
 		specSlug = slugify(opts.Description)
+	}
+	if len(opts.Redo) > 0 && !opts.DryRun {
+		moved, err := redoCheckpoints(root, specSlug, opts.Redo)
+		if err != nil {
+			return &ShipResult{Message: "--redo: " + err.Error()}
+		}
+		fmt.Fprintf(os.Stderr, "forge: --redo moved %d file(s) aside to .forge/specs/%s/.redo/ (nothing deleted)\n", len(moved), specSlug)
 	}
 
 	// P2: take a snapshot before each checkpoint so that failures can be rolled back.
@@ -2670,6 +2728,7 @@ func runWithOptions(opts RunOptions) *ShipResult {
 				Description:    opts.Description,
 				SpecName:       opts.SpecName,
 				TaskScope:      opts.TaskScope,
+				BaseRef:        opts.BaseRef,
 				Pipe:           pipe,
 				Result:         &cp,
 				StrictTesting:  hookCfg.StrictTesting,
@@ -2744,6 +2803,11 @@ func runWithOptions(opts RunOptions) *ShipResult {
 			writeCheckpointDigest(root, specSlug, dig)
 		}
 
+		// A checkpoint recorded against an older spec.md is stale: say so instead of letting "found" pass for "current".
+		if cp.Status != "fail" && specSlug != "" && strings.TrimSpace(cp.Name) != "" && checkpointStale(root, specSlug, strings.ToLower(cp.Name)) {
+			cp.Detail += " | STALE[spec.md changed since this checkpoint was recorded; regenerate it with --redo " + strings.ToLower(cp.Name) + "]"
+		}
+
 		// Write a completion marker <checkpoint>.md to .forge/specs/<slug>/ so that
 		// `forge ship status` can count this checkpoint as done.
 		// spec.md / arch.md / breakdown.md are already written by their check* functions;
@@ -2766,9 +2830,15 @@ func runWithOptions(opts RunOptions) *ShipResult {
 				if basis == "" {
 					basis = "none — no independent verification was recorded for this checkpoint"
 				}
+				sha := ""
+				if cpLowerName != "spec" {
+					if h := specSHA(root, specSlug); h != "" {
+						sha = "Spec-SHA: " + h + "\n"
+					}
+				}
 				marker := fmt.Sprintf(
-					"# %s checkpoint\n\nStatus: %s\nCompleted: %s\nEvidence: %s\n\n%s\n",
-					cp.Name, cp.Status, time.Now().UTC().Format(time.RFC3339), basis, cp.Detail)
+					"# %s checkpoint\n\nStatus: %s\nCompleted: %s\nEvidence: %s\n%s\n%s\n",
+					cp.Name, cp.Status, time.Now().UTC().Format(time.RFC3339), basis, sha, cp.Detail)
 				_ = os.WriteFile(markerPath, []byte(marker), 0o600)
 			}
 		}

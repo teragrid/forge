@@ -227,6 +227,42 @@ func (s *Service) ChangedFilesOnBranch() (files []string, ok bool) {
 	return files, true
 }
 
+// RefExists reports whether ref resolves to a commit.
+func (s *Service) RefExists(ref string) bool {
+	_, err := s.run("rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	return err == nil
+}
+
+// ChangedFilesFromMergeBase returns the files changed between base and HEAD (merge-base diff: commits already on
+// base are not counted) plus any uncommitted paths. ok is false when base does not resolve, so a caller
+// can say "unknown base" instead of reporting that nothing changed.
+func (s *Service) ChangedFilesFromMergeBase(base string) (files []string, ok bool) {
+	if !s.RefExists(base) {
+		return nil, false
+	}
+	out, err := s.run("diff", "--name-only", base+"...HEAD")
+	if err != nil {
+		return nil, false
+	}
+	seen := make(map[string]bool)
+	add := func(f string) {
+		f = strings.TrimSpace(f)
+		if f != "" && !seen[f] {
+			seen[f] = true
+			files = append(files, f)
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		add(line)
+	}
+	if statuses, err := s.Status(); err == nil {
+		for _, st := range statuses {
+			add(st.Path)
+		}
+	}
+	return files, true
+}
+
 // GoFileCommitTimes returns the last-commit timestamp for each Go source file
 // that has been committed to this repository. Map keys are repo-relative paths
 // with forward slashes. Files with no commits (new/untracked) are absent.

@@ -62,7 +62,7 @@ func gitOut(root string, args ...string) ([]byte, bool) {
 
 // changedAddedLines returns, per changed source file, the lines the working tree adds relative to HEAD.
 // ok is false when git cannot answer (not a repository, no commits), in which case callers stay UNVERIFIED.
-func changedAddedLines(root string) (files []addedFile, ok bool) {
+func changedAddedLines(root, baseRef string) (files []addedFile, ok bool) {
 	if _, isRepo := gitOut(root, "rev-parse", "--git-dir"); !isRepo {
 		return nil, false
 	}
@@ -77,7 +77,14 @@ func changedAddedLines(root string) (files []addedFile, ok bool) {
 		}
 		f.Lines = append(f.Lines, line)
 	}
-	if diff, okd := gitOut(root, "diff", "HEAD", "--no-color", "-U0", "--no-ext-diff"); okd {
+	// With --base the committed work since that ref is scanned too (merge-base diff against the working tree).
+	diffArgs := []string{"diff", "HEAD", "--no-color", "-U0", "--no-ext-diff"}
+	if baseRef != "" {
+		if mb, okm := gitOut(root, "merge-base", baseRef, "HEAD"); okm && strings.TrimSpace(string(mb)) != "" {
+			diffArgs = []string{"diff", strings.TrimSpace(string(mb)), "--no-color", "-U0", "--no-ext-diff"}
+		}
+	}
+	if diff, okd := gitOut(root, diffArgs...); okd {
 		cur := ""
 		for _, ln := range strings.Split(string(diff), "\n") {
 			switch {

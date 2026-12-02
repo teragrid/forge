@@ -101,6 +101,8 @@ type HookContext struct {
 	StrictTesting bool
 	// TaskScope is the --tasks selector ("S1", "T-030..T-062", "T-037"); empty means every task in tasks.md.
 	TaskScope string
+	// BaseRef is the --base ref: the diff scan of hand-written code also covers commits since it.
+	BaseRef string
 }
 
 // Verdict is the outcome of a quality gate. It has three states, not two, and
@@ -389,7 +391,7 @@ var selfReviewGate = Hook{
 		if scanned == 0 {
 			// The code checkpoint of a hand-written change has no artefact; scan what the change adds.
 			if ctx.CheckpointName == "code" {
-				if files, ok := changedAddedLines(ctx.Root); ok && len(files) > 0 {
+				if files, ok := changedAddedLines(ctx.Root, ctx.BaseRef); ok && len(files) > 0 {
 					if f := scanAddedForPlaceholders(files); f != "" {
 						return gateFail("self-review-gate: %s", f)
 					}
@@ -622,7 +624,7 @@ var securityHygieneGate = Hook{
 		data, _, err := readSpecArtefact(ctx, "impl-notes.md", "code.md", "code-plan.md")
 		if err != nil {
 			// Hand-written code has no notes file: scan the lines the change adds instead of reporting UNVERIFIED forever.
-			files, ok := changedAddedLines(ctx.Root)
+			files, ok := changedAddedLines(ctx.Root, ctx.BaseRef)
 			if !ok || len(files) == 0 {
 				return gateUnknown("security-hygiene-gate: no impl-notes.md / code-plan.md and no changed source files to scan — nothing verified")
 			}

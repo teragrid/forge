@@ -120,3 +120,42 @@ func TestNotesFileStillTakesPrecedence(t *testing.T) {
 		t.Fatalf("notes file must still be scanned first: %+v", r)
 	}
 }
+
+// --base (growila issue 14): work already committed on a branch is seen by the code checkpoint and the diff scan.
+func TestBaseRefSeesCommittedWork(t *testing.T) {
+	root := gitRepo(t)
+	run := func(args ...string) {
+		c := exec.Command("git", append([]string{"-C", root}, args...)...)
+		c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("branch", "-M", "main")
+	run("checkout", "-q", "-b", "feat/x")
+	write(t, root, "src/key.ts", "const k = 'sk-or-v1-0123456789abcdef0123456789abcdef';\n")
+	write(t, root, "src/more.ts", "export const m = 1;\n")
+	run("add", "-A")
+	run("commit", "-q", "-m", "work")
+
+	// clean working tree: without a base nothing is seen, which is the old behaviour (issue 14)
+	if n := countChangedSourceFiles(root); n != 0 {
+		t.Fatalf("clean tree without --base: want 0, got %d", n)
+	}
+	n, known := sourceChangesSince(root, "main")
+	if !known || n != 2 {
+		t.Fatalf("--base main: want 2 known, got %d known=%v", n, known)
+	}
+	if _, known := sourceChangesSince(root, "no-such-ref"); known {
+		t.Fatal("an unknown base must be reported as unknown, never as zero changes")
+	}
+	// the diff scan covers the committed work too, so a key committed on the branch is still found
+	ctx := codeCtx(root)
+	if r := securityHygieneGate.Handler(ctx); r.Verdict != VerdictUnknown {
+		t.Fatalf("without --base the committed key is not scanned: want unverified, got %+v", r)
+	}
+	ctx.BaseRef = "main"
+	if r := securityHygieneGate.Handler(ctx); r.Verdict != VerdictFail || !strings.Contains(r.Message, "src/key.ts") {
+		t.Fatalf("with --base main the committed key must fail the gate, got %+v", r)
+	}
+}
