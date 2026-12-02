@@ -19,8 +19,9 @@ import (
 // Selector grammar, comma separated, any term matching puts a line in scope:
 //
 //	S1             a tag: lines containing "[S1]"
-//	T-030..T-062   an inclusive id range (numeric part; a letter suffix such as T-088b sorts after T-088)
-//	T-037          one id (T-088 does not match T-088b)
+//	T-030..T-062   an inclusive id range (numeric part; a letter suffix such as T-088b sorts after T-088); any
+//	               prefix of 1 to 5 letters works the same way (CA-21..CA-29), and both ends must share the prefix
+//	T-037          one id (T-088 does not match T-088b); CA-07 and other prefixes too
 //
 // An empty selector keeps the old behaviour (every task).
 type taskScope struct {
@@ -30,12 +31,15 @@ type taskScope struct {
 	raw    string
 }
 
-type idRange struct{ lo, hi int }
+type idRange struct {
+	prefix string
+	lo, hi int
+}
 
 var (
-	taskIDRe    = regexp.MustCompile(`(?i)\bT-(\d+)([a-z]?)\b`)
-	rangeTermRe = regexp.MustCompile(`(?i)^T-(\d+)\.\.T-(\d+)$`)
-	idTermRe    = regexp.MustCompile(`(?i)^T-(\d+)([a-z]?)$`)
+	taskIDRe    = regexp.MustCompile(`\b([A-Za-z]{1,5})-(\d+)([a-z]?)\b`)
+	rangeTermRe = regexp.MustCompile(`^([A-Za-z]{1,5})-(\d+)\.\.([A-Za-z]{1,5})-(\d+)$`)
+	idTermRe    = regexp.MustCompile(`^([A-Za-z]{1,5})-(\d+)([a-z]?)$`)
 	tagTermRe   = regexp.MustCompile(`^\[?([A-Za-z][A-Za-z0-9_-]*)\]?$`)
 )
 
@@ -54,18 +58,22 @@ func parseTaskScope(sel string) (taskScope, error) {
 		switch {
 		case rangeTermRe.MatchString(term):
 			m := rangeTermRe.FindStringSubmatch(term)
-			lo, _ := strconv.Atoi(m[1])
-			hi, _ := strconv.Atoi(m[2])
+			if !strings.EqualFold(m[1], m[3]) {
+				return s, fmt.Errorf("task scope %q: both ends of a range need the same prefix", term)
+			}
+			lo, _ := strconv.Atoi(m[2])
+			hi, _ := strconv.Atoi(m[4])
 			if lo > hi {
 				return s, fmt.Errorf("task scope %q: range start is after its end", term)
 			}
-			s.ranges = append(s.ranges, idRange{lo, hi})
+			s.ranges = append(s.ranges, idRange{strings.ToUpper(m[1]), lo, hi})
 		case idTermRe.MatchString(term):
-			s.ids[strings.ToUpper(term)] = true
+			m := idTermRe.FindStringSubmatch(term)
+			s.ids[strings.ToUpper(m[1])+"-"+m[2]+strings.ToUpper(m[3])] = true
 		case tagTermRe.MatchString(term):
 			s.tags = append(s.tags, "["+tagTermRe.FindStringSubmatch(term)[1]+"]")
 		default:
-			return s, fmt.Errorf("task scope %q: expected a tag (S1), an id (T-037) or a range (T-030..T-062)", term)
+			return s, fmt.Errorf("task scope %q: expected a tag (S1), an id (T-037, CA-07) or a range (T-030..T-062)", term)
 		}
 	}
 	return s, nil
@@ -83,16 +91,18 @@ func (s taskScope) includes(line string) bool {
 			return true
 		}
 	}
+	// the line's own id is the first id-shaped token after the checkbox
 	m := taskIDRe.FindStringSubmatch(line)
 	if m == nil {
 		return false
 	}
-	if s.ids[strings.ToUpper("T-"+m[1]+m[2])] {
+	prefix := strings.ToUpper(m[1])
+	if s.ids[prefix+"-"+m[2]+strings.ToUpper(m[3])] {
 		return true
 	}
-	n, _ := strconv.Atoi(m[1])
+	n, _ := strconv.Atoi(m[2])
 	for _, r := range s.ranges {
-		if n >= r.lo && n <= r.hi {
+		if prefix == r.prefix && n >= r.lo && n <= r.hi {
 			return true
 		}
 	}

@@ -41,6 +41,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -734,31 +735,125 @@ func generateBreakdown(root, description, specName string, pipe *LLMPipe) (strin
 	_ = os.WriteFile(filepath.Join(specsDir, "breakdown.md"), []byte(content), 0o600)
 
 	// G-007: also write tasks.md — machine-parseable checkbox list alongside breakdown.md.
-	tasksContent := extractTasksMD(description, content)
+	// Ticks in an existing tasks.md are kept for every id that is still in the breakdown.
+	prevTasks, _ := os.ReadFile(filepath.Join(specsDir, "tasks.md"))
+	tasksContent := extractTasksMDKeepingTicks(description, content, string(prevTasks))
 	_ = os.WriteFile(filepath.Join(specsDir, "tasks.md"), []byte(tasksContent), 0o600)
 
 	return content, nil
 }
 
-// extractTasksMD converts an LLM-generated breakdown into a machine-parseable
-// tasks.md with a `- [ ] T-NNN: <title>` checkbox per task.
-// If the LLM produced numbered lines (1., 2., …) those are extracted.
-// Otherwise the whole breakdown is treated as a single task.
+// extractTasksMD converts a breakdown into a machine-parseable tasks.md with one checkbox line per task.
+//
+// Sources, in order of preference (the first that yields tasks wins):
+//  1. table rows whose first cell is a task id (T-001, CA-07, T-088b): the id is kept, the title is the second
+//     cell, the effort is the cell that reads XS, S, M or L, and the phase is the nearest "## P<n>" heading;
+//  2. list lines that start with a task id ("- **CA-01**: ...", "CA-01: ...", "- [ ] CA-01: ...");
+//  3. numbered lines ("1. Foo") and, last, "##" headings, renumbered T-001, T-002 (the old behaviour).
+//
+// Headings were the only structure read before, so a breakdown written as tables (the format forge's own prompt
+// asks for: id, title, effort, dependencies, acceptance) became one "task" per section, including "Effort" and
+// "OpenAPI", and the real ids were lost, which made the task gates and --tasks meaningless (growila issue 35).
 func extractTasksMD(feature, breakdown string) string {
+	return extractTasksMDKeepingTicks(feature, breakdown, "")
+}
+
+var (
+	taskRowRe   = regexp.MustCompile(`^\|\s*\**([A-Za-z]{1,5}-\d+[a-z]?)\**\s*\|(.*)\|\s*$`)
+	taskListRe  = regexp.MustCompile(`^(?:[-*]\s+)?(?:\[[ xX]\]\s+)?\**([A-Za-z]{1,5}-\d+[a-z]?)\**\s*[:.)\-–]\s*(.+)$`)
+	phaseHeadRe = regexp.MustCompile(`^#{2,3}\s+(P\d+)\b`)
+	effortRe    = regexp.MustCompile(`^(XS|S|M|L|XL)$`)
+	tickedRe    = regexp.MustCompile(`^\s*[-*]\s+\[[xX]\]\s+([A-Za-z]{1,5}-\d+[a-z]?)\b`)
+)
+
+// extractTasksMDKeepingTicks is extractTasksMD that keeps the [x] of every task id already ticked in previous
+// (the tasks.md being replaced), so regenerating a breakdown never loses progress.
+func extractTasksMDKeepingTicks(feature, breakdown, previous string) string {
+	ticked := map[string]bool{}
+	for _, l := range strings.Split(previous, "\n") {
+		if m := tickedRe.FindStringSubmatch(l); m != nil {
+			ticked[strings.ToUpper(m[1])] = true
+		}
+	}
+	box := func(id string) string {
+		if ticked[strings.ToUpper(id)] {
+			return "- [x] "
+		}
+		return "- [ ] "
+	}
+
 	var sb strings.Builder
 	sb.WriteString("# Tasks: ")
 	sb.WriteString(feature)
 	sb.WriteString("\n\n")
-
-	// Try to extract numbered lines.
 	lines := strings.Split(breakdown, "\n")
+
+	// 1. table rows with an id in the first cell
+	n := 0
+	phase := ""
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if m := phaseHeadRe.FindStringSubmatch(line); m != nil {
+			phase = m[1]
+			continue
+		}
+		m := taskRowRe.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		cells := strings.Split(m[2], "|")
+		title := ""
+		effort := ""
+		for i, c := range cells {
+			c = strings.TrimSpace(c)
+			if i == 0 {
+				title = c
+				continue
+			}
+			if effort == "" && effortRe.MatchString(c) {
+				effort = c
+			}
+		}
+		if title == "" {
+			continue
+		}
+		n++
+		sb.WriteString(box(m[1]) + m[1] + ": ")
+		if phase != "" {
+			sb.WriteString("[" + phase + "] ")
+		}
+		sb.WriteString(strings.ReplaceAll(title, "`", ""))
+		if effort != "" {
+			sb.WriteString(" (" + effort + ")")
+		}
+		sb.WriteString("\n")
+	}
+	if n > 0 {
+		return sb.String()
+	}
+
+	// 2. list lines that start with an id
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "|") || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if m := taskListRe.FindStringSubmatch(line); m != nil {
+			n++
+			sb.WriteString(box(m[1]) + m[1] + ": " + strings.TrimSpace(m[2]) + "\n")
+		}
+	}
+	if n > 0 {
+		return sb.String()
+	}
+
+	// 3. numbered lines, then headings (renumbered)
 	taskNum := 0
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		// Match: "1. Foo" or "1) Foo" or "## Task 1" or "**T-001**" or "- " as task bullet.
 		isTask := false
 		title := ""
 		if len(line) > 3 {
@@ -772,16 +867,13 @@ func extractTasksMD(feature, breakdown string) string {
 		}
 		if isTask && title != "" {
 			taskNum++
-			sb.WriteString(fmt.Sprintf("- [ ] T-%03d: %s\n", taskNum, title))
+			id := fmt.Sprintf("T-%03d", taskNum)
+			sb.WriteString(fmt.Sprintf("%s%s: %s\n", box(id), id, title))
 		}
 	}
-
 	if taskNum == 0 {
-		// Fallback: treat the whole breakdown as one task.
-		taskNum++
-		sb.WriteString(fmt.Sprintf("- [ ] T-%03d: Implement %s\n", taskNum, feature))
+		sb.WriteString(fmt.Sprintf("%sT-001: Implement %s\n", box("T-001"), feature))
 	}
-
 	return sb.String()
 }
 
