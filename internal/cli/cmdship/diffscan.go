@@ -50,7 +50,8 @@ func isTestOrFixture(p string) bool {
 }
 
 func gitOut(root string, args ...string) ([]byte, bool) {
-	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	// git is a fixed binary; args are literals from this file and root is the project directory forge already operates on
+	cmd := exec.Command("git", append([]string{"-C", root}, args...)...) //nolint:gosec
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
