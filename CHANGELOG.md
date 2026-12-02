@@ -2,6 +2,15 @@
 
 All notable changes to forge will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.16] — 2026-12-02 — `tasks.md` follows the breakdown's task table, and `--tasks` takes any id prefix
+
+Found running `forge ship breakdown` on growila-app (issues 35 and 36, both high). Patch release; no flag changes.
+
+### Fixed
+
+- **`tasks.md` was built from section headings instead of the tasks.** A breakdown written as tables (id, title, effort, dependencies, acceptance, which is what the breakdown prompt asks for) produced one "task" per `##` heading, including "Effort" and "OpenAPI", renumbered `T-001`, `T-002`. The task gates then counted the wrong things. `tasks.md` now takes table rows whose first cell is a task id first, keeping the id, title, effort and the `P<n>` phase heading; then list lines that start with an id; the old numbered and heading fallback only when neither exists. Regenerating `tasks.md` (for example after `--redo breakdown`) keeps the `[x]` of every id that is still in the breakdown. (growila issue 35)
+- **`--tasks` only understood ids with the `T-` prefix.** `--tasks CA-21` was read as a tag and matched nothing. Ids and ranges now accept any prefix of 1 to 5 letters, case-insensitive; both ends of a range must share the prefix, so `T-021` never falls inside `CA-21..CA-29`. (growila issue 36)
+
 ## [1.10.15] — 2026-12-02 — stale checkpoints are visible, and `code` can see committed work
 
 Found building growila-app with `forge ship` (issues 4 and 14, both rated high). Patch release: two additive flags (`--redo`, `--base`) and one new annotation; without the flags behaviour is unchanged.
