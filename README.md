@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/teragrid/forge/releases"><img src="https://img.shields.io/badge/latest-v1.10.14-orange" alt="Latest release"/></a>
+  <a href="https://github.com/teragrid/forge/releases"><img src="https://img.shields.io/badge/latest-v1.10.15-orange" alt="Latest release"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache 2.0"/></a>
   <a href="https://github.com/teragrid/forge/actions/workflows/release.yml"><img src="https://github.com/teragrid/forge/actions/workflows/release.yml/badge.svg" alt="Release"/></a>
 </p>

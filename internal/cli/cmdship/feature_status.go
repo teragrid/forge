@@ -236,6 +236,11 @@ func renderStatusDetail(w io.Writer, featureDir string, entry FeatureStatusEntry
 		marker := "○ pending"
 		if checkpointDone(featureDir, f) {
 			marker = "✓ done"
+			// recorded against an older spec.md: done, but out of date
+			root := filepath.Dir(filepath.Dir(filepath.Dir(featureDir)))
+			if checkpointStale(root, filepath.Base(featureDir), checkpointNames[i]) {
+				marker = "⚠ stale (spec.md changed since; --redo " + strings.ToLower(checkpointNames[i]) + ")"
+			}
 		}
 		fmt.Fprintf(w, "  [%d/%d] %-12s %s\n",
 			i+1, len(checkpointFiles), checkpointNames[i], marker)

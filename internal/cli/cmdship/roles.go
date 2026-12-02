@@ -313,7 +313,11 @@ type DebateOptions struct {
 type RunOptions struct {
 	// TaskScope narrows the task-completion and spec-code-alignment gates to part of tasks.md
 	// (--tasks: a tag S1, ids T-037, or a range T-030..T-062). Empty = every task.
-	TaskScope   string
+	TaskScope string
+	// BaseRef (--base) makes the code checkpoint count commits since this ref as well as the working tree.
+	BaseRef string
+	// Redo (--redo) names downstream checkpoints to regenerate; their artefacts are moved aside, not deleted.
+	Redo        []string
 	Root        string
 	Description string
 	Names       []string       // nil = all six checkpoints

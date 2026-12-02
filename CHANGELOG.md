@@ -2,6 +2,19 @@
 
 All notable changes to forge will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.15] — 2026-12-02 — stale checkpoints are visible, and `code` can see committed work
+
+Found building growila-app with `forge ship` (issues 4 and 14, both rated high). Patch release: two additive flags (`--redo`, `--base`) and one new annotation; without the flags behaviour is unchanged.
+
+### Added
+
+- **`forge ship --redo <checkpoint>[,…]` regenerates downstream checkpoints.** `arch`, `test`, `breakdown` and `code` are moved aside to `.forge/specs/<slug>/.redo/<time>/` together with their record, so the next run produces them again. Nothing is deleted: a `tasks.md` with ticks can be restored from the backup folder. An unknown checkpoint or a missing `-n` is refused. (growila issue 4)
+- **`forge ship code --base <ref>` counts work that is already committed.** With one branch per task and a local merge the working tree is clean, so the code checkpoint reported "no code changes detected" and checked nothing. With `--base main` it counts the files changed since the merge-base plus the working tree, and the security and self-review scans of 1.10.14 cover that diff too. A ref that does not resolve is a warning ("cannot tell what changed"), never "nothing changed". (growila issue 14)
+
+### Fixed
+
+- **A checkpoint recorded against an older `spec.md` was reported as done.** After the spec changed, a rerun found `arch.md`, the tests and `tasks.md`, reported "found", and nothing said they no longer matched. New checkpoint records carry `Spec-SHA` (the hash of `spec.md` at that time). `forge ship status` shows `⚠ stale (… --redo arch)` and a run adds `STALE[…]` to the checkpoint detail when the hash differs. A record from an older forge has no hash and is never called stale, because forge cannot know. (growila issue 4)
+
 ## [1.10.14] — 2026-12-02 — `forge ship code` can finish a slice, and it scans hand-written code
 
 Found while building a product in slices with `forge ship code` (growila-app). Patch release: one additive flag (`--tasks`) and gate fixes; no breaking change. Without `--tasks` the gates behave as before.
