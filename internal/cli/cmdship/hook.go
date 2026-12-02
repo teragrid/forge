@@ -99,6 +99,8 @@ type HookContext struct {
 	// once in runWithOptions (file OR --strict-testing flag) and copied into
 	// every HookContext so a handler doesn't need its own config lookup.
 	StrictTesting bool
+	// TaskScope is the --tasks selector ("S1", "T-030..T-062", "T-037"); empty means every task in tasks.md.
+	TaskScope string
 }
 
 // Verdict is the outcome of a quality gate. It has three states, not two, and
@@ -385,6 +387,15 @@ var selfReviewGate = Hook{
 		// so this is the gate's normal state rather than an anomaly, which is
 		// exactly why reporting it as "pass" was so easy to leave in place.
 		if scanned == 0 {
+			// The code checkpoint of a hand-written change has no artefact; scan what the change adds.
+			if ctx.CheckpointName == "code" {
+				if files, ok := changedAddedLines(ctx.Root); ok && len(files) > 0 {
+					if f := scanAddedForPlaceholders(files); f != "" {
+						return gateFail("self-review-gate: %s", f)
+					}
+					return gatePass()
+				}
+			}
 			return gateUnknown("self-review-gate: no artefact present for %q — nothing scanned",
 				ctx.CheckpointName)
 		}
@@ -438,17 +449,20 @@ var taskCompletionGate = Hook{
 		if err != nil {
 			return gateUnknown("task-completion-gate: tasks.md not found — task completion unverified")
 		}
-		lines := strings.Split(string(data), "\n")
-		incomplete := 0
-		for _, l := range lines {
-			// A [post-push] task (e.g. staging verification) can only happen
-			// after the push that follows this gate, so it must not block it.
-			if strings.Contains(l, "- [ ]") && !strings.Contains(strings.ToLower(l), "[post-push]") {
-				incomplete++
-			}
+		scope, serr := parseTaskScope(ctx.TaskScope)
+		if serr != nil {
+			return gateFail("task-completion-gate: %v", serr)
+		}
+		inScope, incomplete := countTasks(string(data), scope)
+		if !scope.empty() && inScope == 0 {
+			// a scope that matches nothing would pass vacuously: say so instead
+			return gateFail("task-completion-gate: --tasks %q matches no task in tasks.md", scope.raw)
 		}
 		if incomplete > 0 {
-			return gateFail("task-completion-gate: %d incomplete task(s) remain in tasks.md after code checkpoint", incomplete)
+			if scope.empty() {
+				return gateFail("task-completion-gate: %d incomplete task(s) remain in tasks.md after code checkpoint (scope one change with --tasks, e.g. --tasks S1 or --tasks T-030..T-062)", incomplete)
+			}
+			return gateFail("task-completion-gate: %d of %d task(s) in scope %q are not ticked", incomplete, inScope, scope.raw)
 		}
 		return gatePass()
 	},
@@ -607,7 +621,15 @@ var securityHygieneGate = Hook{
 		}
 		data, _, err := readSpecArtefact(ctx, "impl-notes.md", "code.md", "code-plan.md")
 		if err != nil {
-			return gateUnknown("security-hygiene-gate: impl-notes.md / code-plan.md not found — implementation notes unscanned")
+			// Hand-written code has no notes file: scan the lines the change adds instead of reporting UNVERIFIED forever.
+			files, ok := changedAddedLines(ctx.Root)
+			if !ok || len(files) == 0 {
+				return gateUnknown("security-hygiene-gate: no impl-notes.md / code-plan.md and no changed source files to scan — nothing verified")
+			}
+			if f := scanAddedForSecrets(files); f != "" {
+				return gateFail("security-hygiene-gate: %s", f)
+			}
+			return gatePass()
 		}
 		content := string(data)
 		// Secret-like patterns.
@@ -693,7 +715,7 @@ var specCodeAlignmentHandler = func(ctx HookContext) HookResult {
 	if ctx.Result == nil || ctx.Result.Status == "fail" {
 		return gateNotApplicable()
 	}
-	result := auditSpecVsCode(ctx.Root, ctx.Description, ctx.SpecName)
+	result := auditSpecVsCodeScoped(ctx.Root, ctx.Description, ctx.SpecName, ctx.TaskScope)
 	// Without spec.md there is nothing to align code against, and auditSlug()
 	// returns early — so every gap check below is skipped. This used to fall
 	// through to "pass", which meant `forge ship --from=code` on a project

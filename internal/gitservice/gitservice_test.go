@@ -106,6 +106,33 @@ func TestStatus_UnstagedFile(t *testing.T) {
 	}
 }
 
+// A new directory must be listed file by file, not as one "?? dir/" entry (forge ship issue 20).
+func TestStatus_UntrackedDirectoryListsEachFile(t *testing.T) {
+	skipIfNoGit(t)
+	t.Parallel()
+	dir := initRepo(t)
+	if err := os.MkdirAll(filepath.Join(dir, "svc", "handlers"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"a.ts", "b.ts"} {
+		if err := os.WriteFile(filepath.Join(dir, "svc", "handlers", f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc, _ := gitservice.New(dir)
+	statuses, err := svc.Status()
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	got := map[string]bool{}
+	for _, st := range statuses {
+		got[st.Path] = true
+	}
+	if !got["svc/handlers/a.ts"] || !got["svc/handlers/b.ts"] || got["svc/handlers/"] {
+		t.Fatalf("want each new file listed, got %v", statuses)
+	}
+}
+
 func TestLog_Happy(t *testing.T) {
 	skipIfNoGit(t)
 	t.Parallel()

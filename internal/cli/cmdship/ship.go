@@ -323,6 +323,7 @@ func New() *cobra.Command {
 		dryRun         bool
 		description    string
 		specName       string // --name/-n: override spec directory name for 'forge ship spec'
+		taskScope      string // --tasks: scope the task gates to one change (tag, ids or range)
 		asJSON         bool
 		humanMode      bool // --human: force human-readable output, opt-out of LLM mode auto-detection
 		yolo           bool
@@ -363,6 +364,8 @@ func New() *cobra.Command {
 			"[no-op since 1.8.2 — the gate is on by default] force the 4-stage testing gate on, overriding \"strict-testing: false\" in .forge/hooks.yaml")
 		c.Flags().BoolVar(&noStrictTest, "no-strict-testing", false,
 			"ship without 4-stage testing evidence: downgrades the qa-verify testing-pipeline.md gate from blocking back to advisory for this run")
+		c.Flags().StringVar(&taskScope, "tasks", "",
+			"limit the task-completion and spec-code-alignment gates to part of tasks.md: a tag (S1), ids (T-037,T-040) or a range (T-030..T-062); default every task")
 		c.Flags().StringVarP(&specName, "name", "n", "",
 			"name of the spec directory in .forge/specs/ (overrides slug derived from description; applies to all checkpoints)")
 		c.Flags().BoolVar(&agentMode, "agent-mode", false,
@@ -510,6 +513,7 @@ func New() *cobra.Command {
 			Root:            root,
 			Description:     description,
 			SpecName:        specName,
+			TaskScope:       taskScope,
 			Names:           names,
 			Gate:            gate,
 			CreatePR:        pr,
@@ -1858,7 +1862,7 @@ func checkVerify(root, description, specName string, pipe *LLMPipe) Checkpoint {
 	// When a pipe is available, run the same auto-remediation loop used in
 	// checkQAVerify so that both the Ship and QA-Verify checkpoints operate
 	// consistently. The loop is capped at maxRemediationRounds.
-	auditRes := auditSpecVsCode(root, description, specName)
+	auditRes := auditSpecVsCodeScoped(root, description, specName, activeTaskScope)
 	cp.GapAudit = &auditRes
 
 	remediationRounds := 0
@@ -1867,7 +1871,7 @@ func checkVerify(root, description, specName string, pipe *LLMPipe) Checkpoint {
 		remediationRounds++
 		// L4: Pass round number so shrinking context is used for round 2+.
 		remediateGapsRound(root, description, specName, auditRes.Gaps, pipe, remediationRounds, remediationState)
-		auditRes = auditSpecVsCode(root, description, specName)
+		auditRes = auditSpecVsCodeScoped(root, description, specName, activeTaskScope)
 		cp.GapAudit = &auditRes
 	}
 
@@ -2235,6 +2239,9 @@ func runQATestSuite(root string) (status, detail string) {
 	return "warning", ""
 }
 
+// activeTaskScope is the --tasks selector of the run in progress; see runWithOptions.
+var activeTaskScope string
+
 // specName, when non-empty, overrides the slug derived from description.
 func checkQAVerify(root, description, specName string, pipe *LLMPipe) Checkpoint {
 	cp := Checkpoint{Name: "QA-Verify"}
@@ -2245,7 +2252,7 @@ func checkQAVerify(root, description, specName string, pipe *LLMPipe) Checkpoint
 	// loop calls remediateGaps to implement the missing pieces, then re-audits.
 	// This continues until all blocking gaps are cleared or maxRemediationRounds
 	// is exhausted — ensuring the pipeline ships only when fully spec-compliant.
-	auditRes := auditSpecVsCode(root, description, specName)
+	auditRes := auditSpecVsCodeScoped(root, description, specName, activeTaskScope)
 	cp.GapAudit = &auditRes
 
 	remediationState := make(map[string]*RemediationState)
@@ -2253,7 +2260,7 @@ func checkQAVerify(root, description, specName string, pipe *LLMPipe) Checkpoint
 		cp.RemediationRounds++
 		// L4: Pass round number so shrinking context is used for round 2+.
 		remediateGapsRound(root, description, specName, auditRes.Gaps, pipe, cp.RemediationRounds, remediationState)
-		auditRes = auditSpecVsCode(root, description, specName)
+		auditRes = auditSpecVsCodeScoped(root, description, specName, activeTaskScope)
 		cp.GapAudit = &auditRes
 	}
 
@@ -2422,6 +2429,9 @@ func runWithOptions(opts RunOptions) *ShipResult {
 
 	// P1: load domain profile for per-checkpoint budget/steering overrides.
 	domainProfile := LoadDomainProfile(root, opts.DomainProfileName)
+
+	// checkVerify / checkQAVerify run their own pre-flight audit; they read the scope from here (one run per process).
+	activeTaskScope = opts.TaskScope
 
 	// Derive the spec slug once so snapshot paths are consistent.
 	specSlug := opts.SpecName
@@ -2659,6 +2669,7 @@ func runWithOptions(opts RunOptions) *ShipResult {
 				Root:           root,
 				Description:    opts.Description,
 				SpecName:       opts.SpecName,
+				TaskScope:      opts.TaskScope,
 				Pipe:           pipe,
 				Result:         &cp,
 				StrictTesting:  hookCfg.StrictTesting,

@@ -2,6 +2,19 @@
 
 All notable changes to forge will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.14] — 2026-12-02 — `forge ship code` can finish a slice, and it scans hand-written code
+
+Found while building a product in slices with `forge ship code` (growila-app). Patch release: one additive flag (`--tasks`) and gate fixes; no breaking change. Without `--tasks` the gates behave as before.
+
+### Added
+
+- **`forge ship --tasks <selector>` scopes the task gates to one change.** `task-completion-gate`, `spec-code-alignment-gate` and the pre-flight audit of `ship` / `qa-verify` counted every unticked line of `tasks.md`, so a build done milestone by milestone could never get a clean `code` checkpoint until the whole list was finished (the gate was permanently red for reasons unrelated to the change). The selector is a tag (`S1`, matches `[S1]`), ids (`T-037,T-040`) or an inclusive range (`T-030..T-062`); `T-088` does not match `T-088b`. A selector that matches no task fails the gate instead of passing vacuously, and an invalid selector is an error, never ignored. (growila issue 19)
+
+### Fixed
+
+- **`self-review-gate` and `security-hygiene-gate` were UNVERIFIED on every hand-written change.** They read only `impl-notes.md` / `code-plan.md`, which forge's own code step writes. With no notes file they now scan the lines the change adds (`git diff HEAD` plus new untracked files): private keys, AWS/GitHub/Slack/model keys, hard-coded credentials, connection strings with a password, shell-injection calls, and unfilled `<fill …>` / `TBD` placeholders. Test files, fixtures, `.forge/`, `docs/` and `node_modules` are skipped, so fake keys in fixtures do not fail the gate. A notes file, when present, is still scanned first. Outside a git repository, or with nothing changed, the gates stay UNVERIFIED. (growila issue 22)
+- **New files in a new directory were not counted as changed source.** `git status --porcelain` collapses an untracked directory into one `?? dir/` entry, so `forge ship code` reported "2 changed source file(s)" for 25 new files until they were staged. `Status()` now lists untracked files one by one (`--untracked-files=all`). (growila issues 20 and 24)
+
 ## [1.10.13] — 2026-11-26 — agent-mode replay is feature-scoped; checkpoint records stop posing as artefacts
 
 Patch release: bug fixes only, no breaking change. Fixes the high-severity issues #56, #58, #60, #61, #62.

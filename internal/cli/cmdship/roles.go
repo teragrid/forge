@@ -311,6 +311,9 @@ type DebateOptions struct {
 
 // RunOptions controls a full RunWithOptions execution.
 type RunOptions struct {
+	// TaskScope narrows the task-completion and spec-code-alignment gates to part of tasks.md
+	// (--tasks: a tag S1, ids T-037, or a range T-030..T-062). Empty = every task.
+	TaskScope   string
 	Root        string
 	Description string
 	Names       []string       // nil = all six checkpoints

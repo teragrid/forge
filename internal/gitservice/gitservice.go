@@ -86,7 +86,9 @@ func New(dir string) (*Service, error) {
 
 // Status returns the working-tree status (equivalent to `git status --porcelain`).
 func (s *Service) Status() ([]FileStatus, error) {
-	out, err := s.run("status", "--porcelain")
+	// --untracked-files=all: by default git collapses a new directory into one "?? dir/" entry, so every new
+	// file inside it was invisible to callers that look at extensions (forge ship code reported "2 changed" for 25 new files).
+	out, err := s.run("status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return nil, err
 	}
