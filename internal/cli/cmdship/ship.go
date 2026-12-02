@@ -587,6 +587,19 @@ func New() *cobra.Command {
 					agentSession, description)
 			}
 			runOpts.AgentBridge = bridge
+			// --redo must also forget the recorded answers of those checkpoints, or the next run replays the old answer
+			// by position and the "regenerated" artefact is the old one again (growila forge issue 37).
+			if len(redo) > 0 && !dryRun {
+				slug := specName
+				if slug == "" {
+					slug = slugify(description)
+				}
+				if n, fErr := bridge.Forget(slug, redoOperationPrefixes(redo)); fErr != nil {
+					return errcode.New(ErrAgentTurn, "forget recorded answers for --redo", fErr)
+				} else if n > 0 {
+					fmt.Fprintf(cmd.ErrOrStderr(), "forge: --redo forgot %d recorded answer(s) for %s, so they are asked again\n", n, strings.Join(redo, ","))
+				}
+			}
 			// Interactive y/N gates would block a chat-driven run between
 			// turns, and the host agent has no stdin to answer them with.
 			runOpts.Gate = nil

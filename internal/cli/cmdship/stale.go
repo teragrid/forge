@@ -61,6 +61,24 @@ func checkpointStale(root, slug, name string) bool {
 	return rec != "" && cur != "" && rec != cur
 }
 
+// redoOperationPrefixes maps checkpoint names to the agent-mode operations that produce them.
+func redoOperationPrefixes(names []string) []string {
+	var out []string
+	for _, raw := range names {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "arch":
+			out = append(out, "ship:arch:", "arch-parallel-debate")
+		case "test":
+			out = append(out, "ship:test:")
+		case "breakdown":
+			out = append(out, "ship:breakdown:")
+		case "code":
+			out = append(out, "ship:code:")
+		}
+	}
+	return out
+}
+
 // redoCheckpoints moves the artefacts and the record of the named checkpoints into .forge/specs/<slug>/.redo/<timestamp>/
 // so the next run regenerates them. Nothing is deleted: a tasks.md with ticks can be restored from there.
 func redoCheckpoints(root, slug string, names []string) ([]string, error) {

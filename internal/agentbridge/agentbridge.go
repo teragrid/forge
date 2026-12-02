@@ -411,6 +411,69 @@ func (b *Bridge) Lookup(operation, checkpoint, model, system, user string, maxTo
 	return "", ErrTurnRequired
 }
 
+// Forget drops every recorded response of this slug whose operation starts with one of prefixes, from the file and
+// from both indexes, and returns how many were dropped. It is what `forge ship --redo <checkpoint>` needs: moving the
+// artefacts aside is not enough when the answer that produced them is still recorded, because a non-strict replay
+// serves it again by position even though the prompt changed (growila forge issue 37).
+func (b *Bridge) Forget(slug string, prefixes []string) (int, error) {
+	if b == nil || slug == "" || len(prefixes) == 0 {
+		return 0, nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	path := filepath.Join(b.dir, responsesFile)
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read responses: %w", err)
+	}
+	match := func(r Response) bool {
+		if r.Slug != slug {
+			return false
+		}
+		for _, p := range prefixes {
+			if strings.HasPrefix(r.Operation, p) {
+				return true
+			}
+		}
+		return false
+	}
+	var kept []string
+	dropped := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var r Response
+		if err := json.Unmarshal([]byte(line), &r); err == nil && match(r) {
+			dropped++
+			delete(b.byHash, r.Hash)
+			if cur, ok := b.byOrdinal[r.Ordinal]; ok && cur.Hash == r.Hash {
+				delete(b.byOrdinal, r.Ordinal)
+			}
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if dropped == 0 {
+		return 0, nil
+	}
+	out := strings.Join(kept, "\n")
+	if out != "" {
+		out += "\n"
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(out), 0o600); err != nil {
+		return 0, fmt.Errorf("write responses: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return 0, fmt.Errorf("replace responses: %w", err)
+	}
+	return dropped, nil
+}
+
 // Fulfil records the host agent's answer to the pending turn and clears it.
 // The recorded response is indexed under both keys so the next replay hits.
 func (b *Bridge) Fulfil(content string) (Turn, error) {

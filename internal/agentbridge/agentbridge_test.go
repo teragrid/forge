@@ -629,3 +629,43 @@ func TestOpen_RestoredPendingTurnLatchesPausedImmediately(t *testing.T) {
 		t.Fatalf("replay returned %q, want the recorded answer", content)
 	}
 }
+
+// --redo needs the recorded answers of a checkpoint forgotten, or the old answer is replayed by position (issue 37).
+func TestForgetDropsOnlyMatchingSlugAndOperation(t *testing.T) {
+	root := t.TempDir()
+	b, err := Open(root, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.SetFeature("feat a", "feat-a")
+	ask := func(op string) {
+		if _, err := b.Lookup(op, "cp", "m", "sys", "user "+op, 10); err != ErrTurnRequired {
+			t.Fatalf("expected a turn for %s, got %v", op, err)
+		}
+		if _, err := b.Fulfil("answer " + op); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask("ship:breakdown:generate")
+	ask("ship:arch:generate")
+
+	n, err := b.Forget("feat-a", []string{"ship:breakdown:"})
+	if err != nil || n != 1 {
+		t.Fatalf("want 1 forgotten, got %d (%v)", n, err)
+	}
+	if n, _ := b.Forget("other-feature", []string{"ship:arch:"}); n != 0 {
+		t.Fatal("another feature's answers must not be touched")
+	}
+
+	// a fresh bridge on the same files: breakdown is asked again, arch is still replayed
+	b2, err := Open(root, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b2.Lookup("ship:arch:generate", "cp", "m", "sys", "user ship:arch:generate", 10); err != nil {
+		t.Fatalf("arch answer must still replay: %v", err)
+	}
+	if _, err := b2.Lookup("ship:breakdown:generate", "cp", "m", "sys", "user changed prompt", 10); err != ErrTurnRequired {
+		t.Fatalf("breakdown must be asked again after Forget, got %v", err)
+	}
+}
