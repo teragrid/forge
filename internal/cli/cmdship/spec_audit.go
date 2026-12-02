@@ -79,6 +79,12 @@ func (r *SpecAuditResult) HasBlockingGaps() bool {
 // It never panics and returns an empty result when no .forge/specs/ directory
 // exists (i.e., the project has not run forge ship spec yet).
 func auditSpecVsCode(root, description, specName string) SpecAuditResult {
+	return auditSpecVsCodeScoped(root, description, specName, "")
+}
+
+// auditSpecVsCodeScoped is auditSpecVsCode with the incomplete-tasks check limited to a --tasks selector.
+// An invalid selector is itself a blocking gap, never silently ignored.
+func auditSpecVsCodeScoped(root, description, specName, taskScopeSel string) SpecAuditResult {
 	specsDir := filepath.Join(root, ".forge", "specs")
 
 	var slugs []string
@@ -106,7 +112,7 @@ func auditSpecVsCode(root, description, specName string) SpecAuditResult {
 	// Audit each slug and merge into a combined result.
 	var combined SpecAuditResult
 	for _, slug := range slugs {
-		r := auditSlug(root, specsDir, slug)
+		r := auditSlug(root, specsDir, slug, taskScopeSel)
 		if r.SpecFound {
 			combined.SpecFound = true
 		}
@@ -120,7 +126,7 @@ func auditSpecVsCode(root, description, specName string) SpecAuditResult {
 }
 
 // auditSlug audits a single spec slug directory.
-func auditSlug(root, specsDir, slug string) SpecAuditResult {
+func auditSlug(root, specsDir, slug, taskScopeSel string) SpecAuditResult {
 	res := SpecAuditResult{
 		Slug:    slug,
 		SpecDir: filepath.Join(specsDir, slug),
@@ -132,7 +138,7 @@ func auditSlug(root, specsDir, slug string) SpecAuditResult {
 	res.SpecFound = true
 
 	// 1. Incomplete tasks (blocking).
-	res.Gaps = append(res.Gaps, checkIncompleteTasks(filepath.Join(specsDir, slug, "tasks.md"))...)
+	res.Gaps = append(res.Gaps, checkIncompleteTasks(filepath.Join(specsDir, slug, "tasks.md"), taskScopeSel)...)
 
 	// 2. Authz roles not covered by RLS tests (blocking).
 	res.Gaps = append(res.Gaps, checkAuthzCoverage(root, filepath.Join(specsDir, slug, "spec.yml"))...)
@@ -143,30 +149,33 @@ func auditSlug(root, specsDir, slug string) SpecAuditResult {
 	return res
 }
 
-// checkIncompleteTasks counts unchecked "- [ ]" / "* [ ]" lines in tasks.md.
-func checkIncompleteTasks(tasksPath string) []AuditGap {
+// checkIncompleteTasks counts unchecked "- [ ]" / "* [ ]" lines in tasks.md, limited to the --tasks scope when one is given.
+func checkIncompleteTasks(tasksPath, scopeSel string) []AuditGap {
 	data, err := os.ReadFile(tasksPath)
 	if err != nil {
 		return nil // tasks.md absent — checkBreakdown handles that separately
 	}
-	var count int
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(line, "- [ ]") || strings.HasPrefix(line, "* [ ]") {
-			count++
-		}
+	scope, serr := parseTaskScope(scopeSel)
+	if serr != nil {
+		return []AuditGap{{Type: "incomplete-tasks", Severity: "blocking", Description: serr.Error(), File: tasksPath,
+			Hint: "use --tasks with a tag (S1), ids (T-037) or a range (T-030..T-062)"}}
+	}
+	inScope, count := countTasks(string(data), scope)
+	if !scope.empty() && inScope == 0 {
+		return []AuditGap{{Type: "incomplete-tasks", Severity: "blocking",
+			Description: fmt.Sprintf("--tasks %q matches no task in tasks.md", scope.raw), File: tasksPath,
+			Hint: "check the selector against tasks.md"}}
 	}
 	if count == 0 {
 		return nil
 	}
-	return []AuditGap{{
-		Type:        "incomplete-tasks",
-		Severity:    "blocking",
-		Description: fmt.Sprintf("%d task(s) not checked off in tasks.md", count),
-		File:        tasksPath,
-		Hint:        "complete all tasks (mark [x]) before running forge ship ship",
-	}}
+	desc := fmt.Sprintf("%d task(s) not checked off in tasks.md", count)
+	hint := "complete all tasks (mark [x]), or scope this run with --tasks (e.g. --tasks S1)"
+	if !scope.empty() {
+		desc = fmt.Sprintf("%d of %d task(s) in scope %q not checked off in tasks.md", count, inScope, scope.raw)
+		hint = "tick the tasks this change completes, or narrow --tasks"
+	}
+	return []AuditGap{{Type: "incomplete-tasks", Severity: "blocking", Description: desc, File: tasksPath, Hint: hint}}
 }
 
 // checkAuthzCoverage verifies every role in spec.yml.authz_model has coverage
