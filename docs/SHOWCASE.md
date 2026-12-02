@@ -37,6 +37,24 @@ If you've built something with Forge, [submit it](#submit-your-project) — we'd
 
 ---
 
+### [Growila](https://growila.com)
+
+> **An AI learning coach for every child, at every level.**
+
+| | |
+|---|---|
+| **What it does** | Growila coaches children aged 6 to 14 in Vietnam: each child has one coach agent per subject, coordinated by a per-child Coordinator, and lessons are visual, step by step and game-like so that every child can always do the next step. |
+| **Built by** | [Teragrid](https://teragrid.io) |
+| **Status** | In development (TypeScript monorepo: Next.js app, a LangGraph.js agent worker, Postgres on Supabase); pilot with families next |
+| **Forge features used** | `forge ship --agent-mode` for spec, architecture (ADR with a six-role review) and task breakdown · `forge ship code --tasks … --base main` per task · diff scan of hand-written code · stale-checkpoint detection · `forge lint` |
+
+**What Growila demonstrates about Forge:**
+- A product built in slices, task by task, with forge gates scoped to the task being shipped rather than the whole list
+- Hand-written and assistant-written code verified by the same gates as generated code
+- Forge's own defects found while shipping a real product, fixed and released (1.10.14 to 1.10.17)
+
+---
+
 ## More projects
 
 *This section grows as the community submits projects. Be the next one here.*
@@ -44,6 +62,7 @@ If you've built something with Forge, [submit it](#submit-your-project) — we'd
 | Project | Category | What it does | Forge features |
 |---|---|---|---|
 | [PromotAI](https://promotiai.com) | AI Marketing | AI-powered campaign generation and scheduling | Full pipeline: scan, ship, audit, spend |
+| [Growila](https://growila.com) | EdTech for children | Per-child coach agents and visual step-by-step lessons | Agent-mode spec, arch and breakdown; task-scoped ship gates |
 | *Your project here* | | | |
 
 ---

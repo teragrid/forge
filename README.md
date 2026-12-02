@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/teragrid/forge/releases"><img src="https://img.shields.io/badge/latest-v1.10.16-orange" alt="Latest release"/></a>
+  <a href="https://github.com/teragrid/forge/releases"><img src="https://img.shields.io/badge/latest-v1.10.17-orange" alt="Latest release"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache 2.0"/></a>
   <a href="https://github.com/teragrid/forge/actions/workflows/release.yml"><img src="https://github.com/teragrid/forge/actions/workflows/release.yml/badge.svg" alt="Release"/></a>
 </p>
@@ -710,6 +710,7 @@ Real products shipped by vibe-coders using the Forge framework:
 | Project | What it does | Forge features used |
 |---|---|---|
 | [**PromotAI**](https://promotiai.com) | AI-native marketing platform — generates, schedules, and optimises campaigns across channels using AI that learns your brand voice | `forge ship` · secret scanning · spend controls · audit trail · prompt-injection hardening |
+| [**Growila**](https://growila.com) | AI learning coach for children aged 6 to 14 in Vietnam — one coach agent per subject for each child, coordinated by a per-child Coordinator, with visual step-by-step lessons that feel like a game (in development, pilot next) | `forge ship` agent mode (spec, arch with six-role review, breakdown) · `--tasks` scoped gates · diff scan of hand-written code · stale-checkpoint detection · `forge lint` |
 | *Your project* | [Submit yours →](docs/SHOWCASE.md#submit-your-project) | |
 
 PromotAI went from AI-generated code to an enterprise-ready, multi-tenant SaaS product — with a security posture and audit trail enterprise customers ask for during onboarding — in under a week, with no dedicated DevOps.

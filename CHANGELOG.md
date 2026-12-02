@@ -2,6 +2,18 @@
 
 All notable changes to forge will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.17] — 2026-12-02 — `--redo` regenerates for real; Growila added to the showcase
+
+Found redoing a breakdown on growila-app (issue 37, high). Patch release.
+
+### Fixed
+
+- **`forge ship --redo <checkpoint>` moved the artefacts aside but the old answer was replayed.** In agent mode the answer that produced an artefact stays recorded in the session, and a non-strict replay serves it again by position even when the prompt changed, so the "regenerated" breakdown was the old one. `--redo` now also forgets the recorded answers of that checkpoint for the feature (`ship:arch:` and the six debate turns for `arch`, `ship:test:`, `ship:breakdown:`, `ship:code:`); other checkpoints and other features keep theirs. (growila issue 37)
+
+### Changed
+
+- **README and `docs/SHOWCASE.md` list Growila next to PromotAI** under "Built with Forge".
+
 ## [1.10.16] — 2026-12-02 — `tasks.md` follows the breakdown's task table, and `--tasks` takes any id prefix
 
 Found running `forge ship breakdown` on growila-app (issues 35 and 36, both high). Patch release; no flag changes.
