@@ -899,6 +899,12 @@ func generateCodePlan(root, description, specName string, pipe *LLMPipe) (string
 	specsDir := filepath.Join(root, ".forge", "specs", slug)
 
 	var sb strings.Builder
+	// --tasks narrows the plan too, not only the gates: list the in-scope tasks and say "plan only these".
+	if scope, serr := parseTaskScope(activeTaskScope); serr == nil && !scope.empty() {
+		if tdata, err := os.ReadFile(filepath.Join(specsDir, "tasks.md")); err == nil {
+			sb.WriteString(codePlanScopeNote(string(tdata), scope))
+		}
+	}
 	if data, err := os.ReadFile(filepath.Join(specsDir, "spec.md")); err == nil {
 		sb.WriteString("Spec:\n")
 		sb.Write(data)
