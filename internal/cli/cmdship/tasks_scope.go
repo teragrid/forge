@@ -132,3 +132,32 @@ func countTasks(content string, scope taskScope) (inScope, incomplete int) {
 	}
 	return inScope, incomplete
 }
+
+// codePlanScopeNote is the instruction added to the code-plan prompt when --tasks narrows the run: it lists the in-scope task lines and tells the
+// planner to cover only those. Without it the prompt carried the whole spec and breakdown and the plan was asked for everything (growila issue 39).
+// An empty scope returns "" so a run without --tasks is unchanged.
+func codePlanScopeNote(tasksMD string, scope taskScope) string {
+	if scope.empty() {
+		return ""
+	}
+	var lines []string
+	for _, raw := range strings.Split(tasksMD, "\n") {
+		l := strings.TrimSpace(raw)
+		if !(strings.HasPrefix(l, "- [") || strings.HasPrefix(l, "* [")) {
+			continue
+		}
+		if scope.includes(l) {
+			lines = append(lines, l)
+		}
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Scope (--tasks %s): plan ONLY the tasks below. The spec and breakdown that follow are background; do not plan any other task.\n", scope.raw)
+	if len(lines) == 0 {
+		fmt.Fprintf(&sb, "No task in tasks.md matches this scope. Say so and plan nothing.\n")
+	}
+	for _, l := range lines {
+		sb.WriteString(l + "\n")
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}
